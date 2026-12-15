@@ -16,6 +16,7 @@ import '../api/FileApi.dart';
 import '../enums/FileType.dart';
 import '../model/FileItemModel.dart';
 import '../util/ErrorText.dart';
+import '../util/FolderSizeCalculator.dart';
 import 'AppTheme.dart';
 import 'BarSkin.dart';
 
@@ -1967,6 +1968,12 @@ class _FileDetailSheetState extends State<_FileDetailSheet> {
   bool _loading = true;
   String? _error;
 
+  // ---- 文件夹大小（服务端对目录永远返回 0，只能自己递归统计）----
+  FolderSizeResult? _folderSize;
+  bool _sizeLoading = false;
+  bool _sizeFailed = false;
+  int _scanned = 0;
+
   @override
   void initState() {
     super.initState();
@@ -1981,11 +1988,44 @@ class _FileDetailSheetState extends State<_FileDetailSheet> {
         _info = info;
         _loading = false;
       });
+      if (info['type'] == 1) _startFolderSize();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = errorText(e, '获取详情失败');
         _loading = false;
+      });
+    }
+  }
+
+  /// 递归统计文件夹大小：先看会话缓存，没有就逐页扫描并实时更新进度
+  Future<void> _startFolderSize() async {
+    final hit = FolderSizeCalculator.cached(widget.uri);
+    if (hit != null) {
+      setState(() => _folderSize = hit);
+      return;
+    }
+    setState(() => _sizeLoading = true);
+    try {
+      final r = await FolderSizeCalculator.compute(
+        widget.uri,
+        onProgress: (scanned, _) {
+          if (!mounted) return;
+          setState(() => _scanned = scanned);
+        },
+        // 弹窗关掉就停，别在后台把整个网盘扫一遍
+        isCancelled: () => !mounted,
+      );
+      if (!mounted) return;
+      setState(() {
+        _folderSize = r;
+        _sizeLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sizeLoading = false;
+        _sizeFailed = true;
       });
     }
   }
@@ -2066,7 +2106,14 @@ class _FileDetailSheetState extends State<_FileDetailSheet> {
         : '';
     final rows = <(String, String)>[
       ('类型', isDir ? '文件夹' : (ext.isNotEmpty ? '$ext 文件' : '文件')),
-      ('大小', formatBytes((info['size'] ?? 0) as int)),
+      (
+        '大小',
+        isDir
+            ? _folderSizeText()
+            : formatBytes((info['size'] as num?)?.toInt() ?? 0)
+      ),
+      if (isDir && _folderSize != null)
+        ('包含', _folderCountText(_folderSize!)),
       ('创建时间', _formatTime(info['created_at'])),
       ('修改时间', _formatTime(info['updated_at'])),
       ('路径', info['path']?.toString() ?? widget.uri),
@@ -2117,6 +2164,29 @@ class _FileDetailSheetState extends State<_FileDetailSheet> {
           ),
       ],
     );
+  }
+
+  /// 文件夹「大小」行的文案：计算中带进度，完成后给总量
+  String _folderSizeText() {
+    final r = _folderSize;
+    if (r != null) {
+      if (r.truncated) {
+        return '${formatBytes(r.bytes)} 以上（已扫描 ${r.scanned} 项，内容较多）';
+      }
+      if (r.cancelled) return '${formatBytes(r.bytes)}（统计未完成）';
+      return formatBytes(r.bytes);
+    }
+    if (_sizeFailed) return '无法计算';
+    if (_sizeLoading || _scanned > 0) {
+      return _scanned > 0 ? '计算中…（已扫描 $_scanned 项）' : '计算中…';
+    }
+    return '计算中…';
+  }
+
+  /// 文件夹「包含」行：文件数 / 子文件夹数
+  String _folderCountText(FolderSizeResult r) {
+    final tail = r.truncated || r.cancelled ? '（未完全统计）' : '';
+    return '${r.files} 个文件，${r.folders} 个子文件夹$tail';
   }
 
   /// ISO8601 → 本地可读时间

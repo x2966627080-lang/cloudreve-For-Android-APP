@@ -35,6 +35,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val downloadFgChannelName = "cloudreve/download_fg"
     private val shareChannelName = "cloudreve/share"
     private val mediaChannelName = "cloudpavilion/media"
+    private val screenChannelName = "cloudpavilion/screen"
     private val notificationPermReqCode = 2001
 
     /// 系统「分享到云阁」通道：Dart 侧挂在 cloudreve/share 上
@@ -250,6 +251,47 @@ class MainActivity : FlutterFragmentActivity() {
                         } catch (e: Exception) {
                             result.error("SHARE_FAILED", e.message ?: "分享失败", null)
                         }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        // 播放器手势调亮度：只改当前窗口亮度（不动系统设置），退出预览时还原
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, screenChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getBrightness" -> {
+                        val attrs = window.attributes
+                        if (attrs.screenBrightness >= 0f) {
+                            result.success(attrs.screenBrightness.toDouble())
+                        } else {
+                            val raw = try {
+                                Settings.System.getInt(
+                                    contentResolver,
+                                    Settings.System.SCREEN_BRIGHTNESS
+                                )
+                            } catch (_: Exception) {
+                                128
+                            }
+                            result.success(
+                                (raw.toFloat() / 255f).coerceIn(0f, 1f).toDouble()
+                            )
+                        }
+                    }
+                    "setBrightness" -> {
+                        val v = ((call.argument<Any>("value") as? Number)?.toFloat() ?: 0.5f)
+                            .coerceIn(0.01f, 1f)
+                        val attrs = window.attributes
+                        attrs.screenBrightness = v
+                        window.attributes = attrs
+                        result.success(null)
+                    }
+                    "resetBrightness" -> {
+                        val attrs = window.attributes
+                        attrs.screenBrightness =
+                            android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = attrs
+                        result.success(null)
                     }
                     else -> result.notImplemented()
                 }

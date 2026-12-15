@@ -14,6 +14,8 @@ import 'package:cloudpavilion/config/AppWidgets.dart';
 import 'package:cloudpavilion/model/FileItemModel.dart';
 import 'package:cloudpavilion/page/preview/PdfDocumentView.dart';
 import 'package:cloudpavilion/page/preview/PreviewGesture.dart';
+import 'package:cloudpavilion/page/preview/VideoGestureArea.dart';
+import 'package:cloudpavilion/util/ScreenBrightness.dart';
 import 'package:cloudpavilion/page/tools/ShareSheet.dart';
 import 'package:cloudpavilion/util/DownloadManager.dart';
 import 'package:cloudpavilion/util/ImageDiskCache.dart';
@@ -241,6 +243,8 @@ class _PreviewPageState extends State<PreviewPage> {
   void dispose() {
     // 全屏状态下直接离开页面（如被系统销毁）时把方向 / 系统栏还原
     if (_videoFullscreen) _restoreSystemUi();
+    // 播放器手势调过的窗口亮度还原成跟随系统
+    ScreenBrightness.reset();
     _videoController?.dispose();
     _editController.dispose();
     _pageController.dispose();
@@ -277,6 +281,9 @@ class _PreviewPageState extends State<PreviewPage> {
     final dy = _dy;
     _dx = 0;
     _dy = 0;
+    // 视频页的左右滑动是快进 / 快退（纵向是音量 / 亮度），不参与翻页；
+    // 要换文件请用底部的文件列表或返回后选。
+    if (_isVideo) return;
     // 判定放在 PreviewSwipe 里（纯函数，有单元测试盯着）：
     // 多指出现过、图片处于放大状态、位移不够长或不够横 —— 都不翻页
     final dir = PreviewSwipe.turnDirection(
@@ -769,6 +776,20 @@ class _PreviewPageState extends State<PreviewPage> {
   /// 单页内容（图片 / 视频 / 文本 / 其他），非图片类型点击同样切换沉浸
   Widget _buildPage(FileItemModel item) {
     final ext = item.name.split('.').last.toLowerCase();
+    // 视频：画面上的手势层（左右快进 / 右侧音量 / 左侧亮度 / 单击切显隐），
+    // 不再走下面那层只认点击的 GestureDetector
+    if (_videoExts.contains(ext)) {
+      final c = _videoController;
+      if (item.path == _current.path &&
+          c != null &&
+          c.value.isInitialized) {
+        return VideoGestureArea(
+          controller: c,
+          onTap: () => _setImmersive(!_immersive),
+          child: _buildVideoPage(item),
+        );
+      }
+    }
     final Widget child;
     if (_imageExts.contains(ext)) {
       child = _buildImagePage(item);
@@ -1003,18 +1024,8 @@ class _PreviewPageState extends State<PreviewPage> {
     } else {
       stage = const Center(child: CircularProgressIndicator());
     }
-    return PopScope(
-      // 全屏时返回键先退出全屏，而不是直接关掉预览页
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _toggleVideoFullscreen();
-      },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _fsControls = !_fsControls),
-          child: Stack(
+    final ready = c != null && c.value.isInitialized;
+    final stack = Stack(
             children: [
               Positioned.fill(child: stage),
               Positioned(
@@ -1041,7 +1052,7 @@ class _PreviewPageState extends State<PreviewPage> {
                   ),
                 ),
               ),
-              if (c != null && c.value.isInitialized)
+              if (ready)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -1062,8 +1073,27 @@ class _PreviewPageState extends State<PreviewPage> {
                   ),
                 ),
             ],
-          ),
-        ),
+          );
+    return PopScope(
+      // 全屏时返回键先退出全屏，而不是直接关掉预览页
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _toggleVideoFullscreen();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        // 全屏画面同样支持手势：左右快进、右侧音量、左侧亮度、单击切控件显隐
+        body: ready
+            ? VideoGestureArea(
+                controller: c,
+                onTap: () => setState(() => _fsControls = !_fsControls),
+                child: stack,
+              )
+            : GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _fsControls = !_fsControls),
+                child: stack,
+              ),
       ),
     );
   }
