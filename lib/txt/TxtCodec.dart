@@ -97,6 +97,27 @@ class TxtCodec {
   /// 编码回 UTF-8 字节（保存统一用 UTF-8，避免反复转码丢字）
   static Uint8List encode(String text) => Uint8List.fromList(utf8.encode(text));
 
+  /// 预加载 GBK 码表（供同步解码用，如内嵌歌词）；失败返回 false。
+  static Future<bool> ensureTable() async {
+    try {
+      await _gbkTable();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 码表已加载时的同步 GBK 解码；表未加载返回 null。
+  static String? gbkSync(Uint8List b) {
+    final t = tableOverride ?? _table;
+    if (t == null) return null;
+    try {
+      return _gbkDecode(b, t);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static String _utf16(Uint8List b, int start, {required bool little}) {
     final sb = StringBuffer();
     for (var i = start; i + 1 < b.length; i += 2) {

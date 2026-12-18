@@ -13,6 +13,7 @@ import 'package:cloudpavilion/config/AppWidgets.dart';
 import 'package:cloudpavilion/page/index/localMediaViewer.dart';
 import 'package:cloudpavilion/page/tools/FolderPicker.dart';
 import 'package:cloudpavilion/util/AppBack.dart';
+import 'package:cloudpavilion/util/LocalAudioFilter.dart';
 import 'package:cloudpavilion/util/LocalThumbCache.dart';
 import 'package:cloudpavilion/util/MediaBackupDelete.dart';
 import 'package:cloudpavilion/util/MediaDeleteBridge.dart';
@@ -280,6 +281,35 @@ class _LocalMediaPageState extends State<LocalMediaPage>
     await _reload();
   }
 
+  /// 拉取一页媒体并套用本地音频过滤（OGG 不显示）。
+  ///
+  /// 音频页里如果整页都是被过滤掉的 OGG（比如只剩铃声目录），
+  /// 会继续往后翻，直到拿到可见条目或真的没有下一页，
+  /// 避免出现「提示已到末尾 / 空列表卡住」。
+  ///
+  /// 返回值里的 [page] 是这一轮最后实际请求的原始分页号，
+  /// [hasMore] 表示原始数据里后面还有页。
+  Future<({List<AssetEntity> items, int page, bool hasMore})> _fetchPage(
+      int page) async {
+    var p = page;
+    final kept = <AssetEntity>[];
+    while (true) {
+      final raw = await _path!.getAssetListPaged(page: p, size: _pageSize);
+      final full = raw.length == _pageSize;
+      if (_type == RequestType.audio) {
+        kept.addAll(raw.where((a) => !LocalAudioFilter.shouldHide(
+            name: a.title, mimeType: a.mimeType)));
+      } else {
+        kept.addAll(raw);
+      }
+      if (!full) return (items: kept, page: p, hasMore: false);
+      if (kept.isNotEmpty || _type != RequestType.audio) {
+        return (items: kept, page: p, hasMore: true);
+      }
+      p += 1;
+    }
+  }
+
   Future<void> _reload() async {
     setState(() => _loading = true);
     try {
@@ -301,14 +331,14 @@ class _LocalMediaPageState extends State<LocalMediaPage>
         return;
       }
       _path = paths.first;
-      final list = await _path!.getAssetListPaged(page: 0, size: _pageSize);
+      final first = await _fetchPage(0);
       if (!mounted) return;
       setState(() {
         _assets
           ..clear()
-          ..addAll(list);
-        _page = 0;
-        _hasMore = list.length == _pageSize;
+          ..addAll(first.items);
+        _page = first.page;
+        _hasMore = first.hasMore;
         _groupsDirty = true;
       });
     } catch (e) {
@@ -323,12 +353,12 @@ class _LocalMediaPageState extends State<LocalMediaPage>
     if (_loading || !_hasMore || _path == null) return;
     setState(() => _loading = true);
     try {
-      final next = await _path!.getAssetListPaged(page: _page + 1, size: _pageSize);
+      final next = await _fetchPage(_page + 1);
       if (!mounted) return;
       setState(() {
-        _page += 1;
-        _assets.addAll(next);
-        _hasMore = next.length == _pageSize;
+        _page = next.page;
+        _assets.addAll(next.items);
+        _hasMore = next.hasMore;
         _groupsDirty = true;
       });
     } catch (_) {

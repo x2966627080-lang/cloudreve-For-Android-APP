@@ -512,7 +512,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               Text('暂无歌词', style: TextStyle(color: _sub, fontSize: 14)),
               const SizedBox(height: 6),
               Text(
-                '把同名 .lrc 歌词文件放到歌曲所在文件夹，\n下次播放会自动显示',
+                '同目录没有同名 .lrc，音频文件里也没有内嵌歌词\n'
+                '放一个 .lrc 到歌曲文件夹，或换带歌词标签的音频',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11.5, color: _faint, height: 1.6),
               ),
